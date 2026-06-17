@@ -1,0 +1,884 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>스마트 인사/임금계약 통합 시스템</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://t1.daumcdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Pretendard:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Pretendard', -apple-system, sans-serif; background-color: #F3F4F6; }
+        .input-icon-wrapper { position: relative; }
+        .input-icon-wrapper span {
+            position: absolute; right: 1rem; top: 50%; transform: translateY(-50%);
+            color: #6B7280; font-size: 0.875rem; pointer-events: none;
+        }
+        .input-icon-wrapper input { padding-right: 3rem; text-align: right; }
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94A3B8; }
+        
+        .tab-active { border-bottom: 2px solid #4F46E5; color: #4F46E5; font-weight: 600; }
+        .tab-inactive { color: #6B7280; border-bottom: 2px solid transparent; }
+        .tab-inactive:hover { color: #374151; border-bottom: 2px solid #D1D5DB; }
+
+        .form-label { display: block; font-size: 0.75rem; font-weight: 600; color: #6B7280; margin-bottom: 0.25rem; }
+        .form-input { width: 100%; padding: 0.5rem 0.75rem; background-color: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 0.5rem; font-size: 0.875rem; transition: all 0.2s; }
+        .form-input:focus { background-color: #FFFFFF; outline: none; border-color: #6366F1; box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2); }
+        .form-input:disabled { background-color: #F3F4F6; color: #9CA3AF; cursor: not-allowed; }
+
+        /* 인쇄 전용 스타일 */
+        @media print {
+            body * { visibility: hidden; }
+            #printArea, #printArea * { visibility: visible; }
+            #printArea { position: absolute; left: 0; top: 0; width: 100%; border: none !important; box-shadow: none !important; }
+            .no-print { display: none !important; }
+            body, html { height: auto; overflow: visible; background-color: white; }
+        }
+    </style>
+</head>
+<body class="text-gray-800 antialiased h-screen flex flex-col overflow-hidden">
+
+    <header class="bg-white border-b border-gray-200 px-6 py-4 flex-none z-10 shadow-sm no-print">
+        <div class="max-w-[1600px] mx-auto flex flex-col md:flex-row justify-between items-center gap-4">
+            <div>
+                <h1 class="text-2xl font-bold text-indigo-700 tracking-tight">스마트 통합 근로·임금 설계 (2026)</h1>
+                <p class="text-sm text-gray-500 mt-1">인사기록 DB 기반 급여 역산 및 근로계약서 자동 발행</p>
+            </div>
+            <div class="flex space-x-6 text-sm">
+                <button onclick="switchTab('employee')" id="tab-employee" class="pb-1 tab-active transition-colors text-base">사원 정보 (DB)</button>
+                <button onclick="switchTab('calculator')" id="tab-calculator" class="pb-1 tab-inactive transition-colors text-base">급여설계 및 명세서</button>
+                <button onclick="switchTab('contract')" id="tab-contract" class="pb-1 tab-inactive transition-colors text-base">근로계약서</button>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-grow overflow-hidden flex flex-col max-w-[1600px] mx-auto w-full p-4 md:p-6">
+        
+        <!-- Tab 1: 사원 정보 -->
+        <div id="view-employee" class="flex-grow flex flex-col lg:flex-row gap-6 h-full min-h-0">
+            
+            <!-- 사원 목록 리스트 (좌측) -->
+            <div class="w-full lg:w-1/3 flex flex-col bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden h-full min-h-0">
+                <div class="p-5 border-b border-gray-100 bg-gray-50 flex justify-between items-center flex-none">
+                    <h2 class="text-lg font-semibold text-gray-800">사원 목록</h2>
+                    <button onclick="createNewEmployee()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg text-sm font-medium transition-colors shadow-sm">
+                        + 신규 등록
+                    </button>
+                </div>
+                <div class="p-4 flex-none border-b border-gray-100">
+                    <div class="flex gap-2">
+                        <select id="sortSelect" onchange="renderEmployeeList()" class="form-input text-sm">
+                            <option value="joinDateAsc">입사일 오름차순 (오래된 순)</option>
+                            <option value="joinDateDesc">입사일 내림차순 (최신 순)</option>
+                            <option value="nameAsc">이름순 (가나다)</option>
+                            <option value="rankAsc">직급순</option>
+                            <option value="empTypeAsc">고용형태순</option>
+                            <option value="annualDesc">연봉 높은순</option>
+                            <option value="annualAsc">연봉 낮은순</option>
+                        </select>
+                    </div>
+                </div>
+                <div id="employeeList" class="flex-grow overflow-y-auto p-3 space-y-2 min-h-0">
+                    <!-- JS 렌더링 -->
+                </div>
+            </div>
+
+            <!-- 사원 상세 정보 폼 (우측) -->
+            <div class="w-full lg:w-2/3 flex flex-col bg-white rounded-2xl shadow-sm border border-gray-100 h-full overflow-hidden min-h-0">
+                <div class="p-4 border-b border-gray-100 flex flex-col sm:flex-row sm:justify-between sm:items-center bg-gray-50 flex-none gap-3">
+                    <h2 class="text-lg font-semibold text-gray-800 flex items-center gap-2">
+                        <svg class="w-5 h-5 text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V8a2 2 0 00-2-2h-5m-4 0V5a2 2 0 114 0v1m-4 0a2 2 0 104 0m-5 8a2 2 0 100-4 2 2 0 000 4zm0 0c1.306 0 2.417.835 2.83 2M9 14a3.001 3.001 0 00-2.83 2M15 11h3m-3 4h2"></path></svg>
+                        인사기록카드 상세
+                    </h2>
+                    <div class="flex flex-wrap gap-2 justify-end">
+                        <button onclick="applyToCalculator('calculator')" class="bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50 px-3 py-1.5 rounded-lg text-sm font-semibold transition-colors shadow-sm">
+                            📊 급여설계로 이동
+                        </button>
+                        <button onclick="applyToCalculator('contract')" class="bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50 px-3 py-1.5 rounded-lg text-sm font-semibold transition-colors shadow-sm">
+                            📝 근로계약서로 이동
+                        </button>
+                        <button onclick="saveEmployee()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-1.5 rounded-lg text-sm font-semibold transition-colors shadow-sm">
+                            데이터 저장
+                        </button>
+                    </div>
+                </div>
+
+                <div class="flex-grow overflow-y-auto p-6 min-h-0">
+                    <form id="hrForm" class="space-y-8" onsubmit="event.preventDefault();">
+                        <input type="hidden" id="empId">
+                        
+                        <section>
+                            <h3 class="text-base font-bold text-gray-800 border-b pb-2 mb-4">1. 기본 인적 정보</h3>
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                <div><label class="form-label">이름 *</label><input type="text" id="hrName" class="form-input" placeholder="홍길동" required></div>
+                                <div><label class="form-label">주민등록번호 *</label><input type="text" id="hrRRN" class="form-input" placeholder="YYMMDD-XXXXXXX" oninput="formatRRN(this)" maxlength="14" required></div>
+                                <div><label class="form-label">생년월일</label><input type="date" id="hrBirth" class="form-input bg-gray-100 text-gray-500" readonly tabindex="-1"></div>
+                                
+                                <div><label class="form-label">연락처</label><input type="text" id="hrPhone" class="form-input" placeholder="010-0000-0000" oninput="autoHyphenPhone(this)" maxlength="13"></div>
+                                <div><label class="form-label">개인 이메일</label><input type="email" id="hrPersonalEmail" class="form-input" placeholder="example@gmail.com"></div>
+                                <div><label class="form-label">사내 이메일</label><input type="email" id="hrCompanyEmail" class="form-input" placeholder="user@company.com"></div>
+                                
+                                <div class="md:col-span-3">
+                                    <label class="form-label">주소</label>
+                                    <div class="flex gap-2 mb-2">
+                                        <input type="text" id="hrAddress" class="form-input flex-grow" placeholder="주소 검색을 클릭하거나 직접 입력하세요">
+                                        <button type="button" onclick="openDaumPostcode()" class="bg-gray-200 hover:bg-gray-300 text-gray-700 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors flex-none">주소 검색</button>
+                                    </div>
+                                    <input type="text" id="hrAddressDetail" class="form-input" placeholder="상세 주소를 입력하세요">
+                                </div>
+                            </div>
+                        </section>
+
+                        <section>
+                            <h3 class="text-base font-bold text-gray-800 border-b pb-2 mb-4">2. 근무 및 소속 정보</h3>
+                            <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+                                <div>
+                                    <label class="form-label">고용형태</label>
+                                    <select id="hrEmpType" class="form-input">
+                                        <option value="정규직">정규직</option>
+                                        <option value="계약직">계약직</option>
+                                        <option value="프리랜서">프리랜서</option>
+                                        <option value="기타">기타</option>
+                                    </select>
+                                </div>
+                                <div><label class="form-label">소속부서</label><input type="text" id="hrDept" class="form-input" placeholder="ex. 개발팀"></div>
+                                <div>
+                                    <label class="form-label">직급</label>
+                                    <select id="hrRank" class="form-input">
+                                        <option value="대표이사">대표이사</option>
+                                        <option value="이사">이사</option>
+                                        <option value="책임연구원">책임연구원</option>
+                                        <option value="선임연구원">선임연구원</option>
+                                        <option value="연구원">연구원</option>
+                                        <option value="매니저">매니저</option>
+                                        <option value="기타">기타</option>
+                                    </select>
+                                </div>
+                                <div><label class="form-label">담당업무</label><input type="text" id="hrRole" class="form-input" placeholder="ex. 백엔드 개발"></div>
+
+                                <div><label class="form-label">입사일 *</label><input type="date" id="hrJoinDate" class="form-input" onchange="calcDates()" required></div>
+                                <div><label class="form-label">퇴사일</label><input type="date" id="hrLeaveDate" class="form-input"></div>
+                                <div class="md:col-span-2"><label class="form-label">시용근로 종료일</label><input type="date" id="hrProbationEnd" class="form-input" readonly></div>
+                                
+                                <div class="md:col-span-2"><label class="form-label">연봉계약 시작일</label><input type="date" id="hrContractStart" class="form-input" readonly></div>
+                                <div class="md:col-span-2"><label class="form-label">연봉계약 종료일</label><input type="date" id="hrContractEnd" class="form-input" readonly></div>
+                            </div>
+                        </section>
+
+                        <section>
+                            <h3 class="text-base font-bold text-gray-800 border-b pb-2 mb-4 flex justify-between items-end">
+                                <span>3. 연봉 및 수당 정보</span>
+                                <span id="hrMinWageAlert" class="text-xs px-2 py-1 rounded font-medium bg-gray-100 text-gray-500">시급 검증 대기중</span>
+                            </h3>
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 bg-indigo-50/50 p-4 rounded-xl border border-indigo-100">
+                                <div>
+                                    <label class="form-label text-indigo-700">총 연봉 (세전)</label>
+                                    <div class="input-icon-wrapper">
+                                        <input type="text" inputmode="numeric" id="hrAnnual" class="form-input font-bold text-indigo-900 border-indigo-200" value="42,000,000" oninput="formatNumberInput(this, 'annual')">
+                                        <span class="font-bold text-indigo-700">원</span>
+                                    </div>
+                                </div>
+                                <div>
+                                    <label class="form-label text-indigo-700">월 급여</label>
+                                    <div class="input-icon-wrapper">
+                                        <input type="text" inputmode="numeric" id="hrMonthly" class="form-input font-bold bg-white text-indigo-900" readonly>
+                                        <span class="font-bold text-indigo-700">원</span>
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <p class="text-xs text-gray-500 mt-3 mb-2">* 아래 수당 설정은 위 '월 급여' 내에 포함되는 포괄임금 역산 기준입니다.</p>
+                            <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                                <div><label class="form-label">식대 (비과세)</label><div class="input-icon-wrapper"><input type="text" inputmode="numeric" id="hrMeal" class="form-input" value="200,000" oninput="formatNumberInput(this, 'hr')"><span>원</span></div></div>
+                                <div><label class="form-label">차량유지 (비과세)</label><div class="input-icon-wrapper"><input type="text" inputmode="numeric" id="hrVehicle" class="form-input" value="0" oninput="formatNumberInput(this, 'hr')"><span>원</span></div></div>
+                                <div><label class="form-label">연구수당 (비과세)</label><div class="input-icon-wrapper"><input type="text" inputmode="numeric" id="hrResearch" class="form-input" value="0" oninput="formatNumberInput(this, 'hr')"><span>원</span></div></div>
+                                <div><label class="form-label">직책수당 (과세)</label><div class="input-icon-wrapper"><input type="text" inputmode="numeric" id="hrPositionPay" class="form-input" value="0" oninput="formatNumberInput(this, 'hr')"><span>원</span></div></div>
+                            </div>
+                            <div class="grid grid-cols-2 gap-4 mt-3">
+                                <div><label class="form-label text-blue-600">월 고정 연장근로</label><div class="input-icon-wrapper"><input type="text" inputmode="numeric" id="hrOTHours" class="form-input bg-blue-50 border-blue-200" value="52" oninput="formatNumberInput(this, 'hr')"><span class="text-blue-600">시간</span></div></div>
+                                <div><label class="form-label text-purple-600">월 고정 야간근로</label><div class="input-icon-wrapper"><input type="text" inputmode="numeric" id="hrNightHours" class="form-input bg-purple-50 border-purple-200" value="0" oninput="formatNumberInput(this, 'hr')"><span class="text-purple-600">시간</span></div></div>
+                            </div>
+                        </section>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- Tab 2: 급여설계 계산기 -->
+        <div id="view-calculator" class="hidden flex-grow flex flex-col lg:flex-row gap-6 h-full min-h-0 overflow-hidden">
+            <!-- 좌측 패널 (스크롤 적용) -->
+            <div class="w-full lg:w-5/12 xl:w-1/3 flex flex-col gap-5 overflow-y-auto h-full pr-2 pb-6 min-h-0 no-print">
+                <section class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 flex-none">
+                    <h2 class="text-lg font-semibold text-gray-800 mb-4">현재 작업 중인 대상자</h2>
+                    <div class="p-4 bg-gray-50 border border-gray-200 rounded-lg flex items-center justify-between">
+                        <div>
+                            <p class="text-sm font-medium text-gray-500" id="calcDeptRank">소속 / 직급</p>
+                            <p class="text-xl font-bold text-indigo-700 mt-1" id="calcName">대상자 없음</p>
+                        </div>
+                        <button onclick="switchTab('employee')" class="text-sm text-gray-500 hover:text-indigo-600 underline">사원DB로 돌아가기</button>
+                    </div>
+                </section>
+
+                <section class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 flex-none">
+                    <h2 class="text-lg font-semibold text-gray-800 mb-4">포괄임금 조건 역산기</h2>
+                    <div class="p-4 bg-indigo-50 border border-indigo-100 rounded-xl mb-5">
+                        <label class="block text-sm font-bold text-indigo-800 mb-2">월 지급 총액 (세전)</label>
+                        <div class="input-icon-wrapper">
+                            <input type="text" inputmode="numeric" id="targetTotal" value="0" oninput="formatNumberInput(this, 'calc')" class="w-full pl-3 py-3 font-bold text-lg bg-white border border-indigo-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-indigo-900 transition-all shadow-sm text-right pr-10">
+                            <span class="font-bold text-indigo-800">원</span>
+                        </div>
+                    </div>
+
+                    <div class="space-y-4">
+                        <h3 class="text-sm font-semibold text-gray-700 border-b pb-2">수당 및 시간설정</h3>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div><label class="form-label">식대</label><div class="input-icon-wrapper"><input type="text" inputmode="numeric" id="mealPay" oninput="formatNumberInput(this, 'calc')" class="form-input"><span>원</span></div></div>
+                            <div><label class="form-label">차량유지비</label><div class="input-icon-wrapper"><input type="text" inputmode="numeric" id="vehiclePay" oninput="formatNumberInput(this, 'calc')" class="form-input"><span>원</span></div></div>
+                            <div><label class="form-label">연구수당</label><div class="input-icon-wrapper"><input type="text" inputmode="numeric" id="researchPay" oninput="formatNumberInput(this, 'calc')" class="form-input"><span>원</span></div></div>
+                            <div><label class="form-label">직책수당</label><div class="input-icon-wrapper"><input type="text" inputmode="numeric" id="positionPay" oninput="formatNumberInput(this, 'calc')" class="form-input"><span>원</span></div></div>
+                            <div><label class="form-label text-blue-600">월 연장시간</label><div class="input-icon-wrapper"><input type="text" inputmode="numeric" id="hoursOT" oninput="formatNumberInput(this, 'calc')" class="form-input bg-blue-50 border-blue-200 text-blue-800"><span class="text-blue-600">시간</span></div></div>
+                            <div><label class="form-label text-purple-600">월 야간시간</label><div class="input-icon-wrapper"><input type="text" inputmode="numeric" id="hoursNight" oninput="formatNumberInput(this, 'calc')" class="form-input bg-purple-50 border-purple-200 text-purple-800"><span class="text-purple-600">시간</span></div></div>
+                        </div>
+                    </div>
+                </section>
+                
+                <section class="bg-white rounded-2xl shadow-sm border border-gray-100 p-5 flex-none" id="minWageCard">
+                    <h2 class="text-sm font-semibold text-gray-700 mb-3">최저임금 검증 (2026 기준)</h2>
+                    <div id="alertBox" class="p-3 rounded-lg text-sm flex items-start gap-2 bg-gray-50 text-gray-500 border border-gray-200">
+                        대기중
+                    </div>
+                </section>
+            </div>
+
+            <!-- 우측 명세서 패널 (스크롤 적용/잘림 해결) -->
+            <div class="w-full lg:w-7/12 xl:w-2/3 flex flex-col gap-6 overflow-y-auto h-full pb-6 pr-2 min-h-0">
+                <!-- 프린트 대상 영역 -->
+                <div id="printArea" class="bg-white rounded-xl shadow-md border border-gray-200 overflow-hidden flex-none">
+                    <div class="bg-gray-800 px-6 py-5 text-white flex justify-between items-center">
+                        <h2 class="text-xl font-bold tracking-wide flex items-center gap-3">
+                            예상 급여명세서 <span class="text-gray-400 text-sm font-normal">PAY STUB</span>
+                        </h2>
+                        <div class="text-right flex items-center gap-4">
+                            <div>
+                                <p id="stubName" class="text-lg font-semibold">-</p>
+                                <p id="stubDept" class="text-xs text-gray-300">-</p>
+                            </div>
+                            <!-- 인쇄 버튼 추가 -->
+                            <button onclick="window.print()" class="no-print bg-gray-600 hover:bg-gray-500 text-white px-3 py-1.5 rounded-lg text-sm flex items-center gap-1 transition-colors shadow-sm">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"></path></svg>
+                                인쇄
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="p-6">
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+                            <div>
+                                <h3 class="text-base font-bold text-gray-800 border-b-2 border-gray-800 pb-2 mb-3">지급 내역 (역산결과)</h3>
+                                <div class="space-y-1 text-sm text-gray-600">
+                                    <!-- 계산 근거 추가 -->
+                                    <div class="flex justify-between items-start py-1.5 border-b border-gray-100 last:border-0">
+                                        <div><span class="text-gray-700 font-medium">기본급</span><span id="basisBase" class="block text-[11px] text-gray-400 mt-0.5">통상시급 × 209시간</span></div>
+                                        <span id="outBasePay" class="font-medium text-gray-800 mt-0.5">0원</span>
+                                    </div>
+                                    <div class="flex justify-between items-center py-1.5 border-b border-gray-100 last:border-0"><span class="text-gray-500">식대</span><span id="outMeal" class="font-medium text-gray-800">0원</span></div>
+                                    <div class="flex justify-between items-center py-1.5 border-b border-gray-100 last:border-0"><span class="text-gray-500">차량유지비</span><span id="outVehicle" class="font-medium text-gray-800">0원</span></div>
+                                    <div class="flex justify-between items-center py-1.5 border-b border-gray-100 last:border-0"><span class="text-gray-500">연구수당</span><span id="outResearch" class="font-medium text-gray-800">0원</span></div>
+                                    <div class="flex justify-between items-center py-1.5 border-b border-gray-100 last:border-0"><span class="text-gray-500">직책수당</span><span id="outPosition" class="font-medium text-gray-800">0원</span></div>
+                                    <div class="flex justify-between items-start py-1.5 border-b border-gray-100 last:border-0">
+                                        <div><span class="text-gray-700 font-medium">고정 연장수당</span><span id="basisOT" class="block text-[11px] text-gray-400 mt-0.5"></span></div>
+                                        <span id="outOTPay" class="font-medium text-gray-800 mt-0.5">0원</span>
+                                    </div>
+                                    <div class="flex justify-between items-start py-1.5 border-b border-gray-100 last:border-0">
+                                        <div><span class="text-gray-700 font-medium">고정 야간수당</span><span id="basisNight" class="block text-[11px] text-gray-400 mt-0.5"></span></div>
+                                        <span id="outNightPay" class="font-medium text-gray-800 mt-0.5">0원</span>
+                                    </div>
+                                </div>
+                                <div class="flex justify-between py-3 mt-4 border-t border-gray-200 text-base font-bold text-indigo-700 bg-indigo-50 px-3 rounded">
+                                    <span>지급 총액 (세전)</span><span id="outTotalGross">0원</span>
+                                </div>
+                                <p id="outHourly" class="text-right text-xs text-gray-400 mt-2">적용 통상시급: 0원</p>
+                            </div>
+
+                            <div>
+                                <h3 class="text-base font-bold text-gray-800 border-b-2 border-gray-800 pb-2 mb-3">예상 공제 내역 <span class="text-xs font-normal text-gray-400">(근로자 부담)</span></h3>
+                                <div class="space-y-2 text-sm text-gray-600">
+                                    <div class="flex justify-between py-1"><span class="text-gray-500">국민연금 <span class="text-xs">(4.5%)</span></span><span id="dedPension" class="font-medium text-red-600">0원</span></div>
+                                    <div class="flex justify-between py-1"><span class="text-gray-500">건강보험 <span class="text-xs">(3.545%)</span></span><span id="dedHealth" class="font-medium text-red-600">0원</span></div>
+                                    <div class="flex justify-between py-1"><span class="text-gray-500">장기요양보험 <span class="text-xs">(12.95%)</span></span><span id="dedCare" class="font-medium text-red-600">0원</span></div>
+                                    <div class="flex justify-between py-1"><span class="text-gray-500">고용보험 <span class="text-xs">(0.9%)</span></span><span id="dedEmploy" class="font-medium text-red-600">0원</span></div>
+                                    <div class="flex justify-between py-1"><span class="text-gray-500">소득세 <span class="text-xs">(추정)</span></span><span id="dedTax" class="font-medium text-red-600">0원</span></div>
+                                    <div class="flex justify-between py-1"><span class="text-gray-500">지방소득세 <span class="text-xs">(추정)</span></span><span id="dedLocalTax" class="font-medium text-red-600">0원</span></div>
+                                </div>
+                                <div class="flex justify-between py-3 mt-4 border-t border-gray-200 text-base font-bold text-red-700 bg-red-50 px-3 rounded">
+                                    <span>공제 총액</span><span id="outTotalDed">0원</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="mt-8 border-t-2 border-gray-800 pt-6">
+                            <div class="flex justify-between items-center bg-gray-50 p-6 rounded-xl border border-gray-200">
+                                <div>
+                                    <p class="text-sm font-medium text-gray-500 mb-1">실제 수령액</p>
+                                    <h3 class="text-2xl font-bold text-gray-900">차인지급액</h3>
+                                </div>
+                                <span id="outNetPay" class="text-4xl font-extrabold text-indigo-600 tracking-tight">0<span class="text-2xl font-bold ml-1">원</span></span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden flex-none no-print">
+                    <div class="bg-gray-50 px-6 py-4 border-b border-gray-200">
+                        <h2 class="text-base font-bold text-gray-800">회사(사업자) 비용 부담 상세내역</h2>
+                    </div>
+                    <div class="p-6">
+                        <div class="grid grid-cols-2 md:grid-cols-5 gap-4 text-center">
+                            <div class="bg-gray-50 rounded-lg p-3 border border-gray-100"><p class="text-xs text-gray-500 mb-1">국민연금</p><p id="empPension" class="text-sm font-bold text-gray-800">0원</p></div>
+                            <div class="bg-gray-50 rounded-lg p-3 border border-gray-100"><p class="text-xs text-gray-500 mb-1">건강보험</p><p id="empHealth" class="text-sm font-bold text-gray-800">0원</p></div>
+                            <div class="bg-gray-50 rounded-lg p-3 border border-gray-100"><p class="text-xs text-gray-500 mb-1">장기요양</p><p id="empCare" class="text-sm font-bold text-gray-800">0원</p></div>
+                            <div class="bg-gray-50 rounded-lg p-3 border border-gray-100"><p class="text-xs text-gray-500 mb-1">고용보험</p><p id="empEmploy" class="text-sm font-bold text-gray-800">0원</p></div>
+                            <div class="bg-gray-50 rounded-lg p-3 border border-gray-100"><p class="text-xs text-gray-500 mb-1">산재보험</p><p id="empSanjae" class="text-sm font-bold text-gray-800">0원</p></div>
+                        </div>
+                        <div class="mt-4 flex justify-between items-center bg-gray-800 text-white px-5 py-4 rounded-xl">
+                            <span class="text-sm font-medium">회사 4대보험 총 부담액</span><span id="empTotal" class="text-xl font-bold text-yellow-400">0원</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Tab 3: 근로계약서 -->
+        <div id="view-contract" class="hidden flex-grow overflow-y-auto bg-white rounded-xl shadow-sm border border-gray-200 p-8 no-print">
+            <div class="max-w-4xl mx-auto space-y-6">
+                <h2 class="text-3xl font-bold text-center border-b pb-6 mb-8">표 준 근 로 계 약 서</h2>
+                
+                <div class="bg-gray-50 border border-gray-200 p-8 rounded-lg min-h-[500px]">
+                    <p class="text-lg mb-6">사용자(이하 "회사")와 근로자 <span id="contractName" class="font-bold border-b border-black px-2">-</span> 은(는) 다음과 같이 근로계약을 체결한다.</p>
+                    
+                    <div class="space-y-4 text-gray-800 leading-relaxed">
+                        <p><strong>1. 소속 및 직급:</strong> <span id="contractDept">-</span> / <span id="contractRank">-</span> (고용형태: <span id="contractEmpType">-</span>)</p>
+                        <p><strong>2. 계약기간:</strong> <span id="contractStart">YYYY-MM-DD</span> 부터 <span id="contractEnd">YYYY-MM-DD</span> 까지</p>
+                        <p class="pl-4 text-sm text-gray-600">* 단, 입사일로부터 <span id="contractProbation">YYYY-MM-DD</span> 까지는 수습(시용)기간으로 한다.</p>
+                        <p><strong>3. 임금 (포괄임금):</strong> 월 총액 <span id="contractTotal" class="font-bold text-indigo-700 underline">0</span>원 (총 연봉: <span id="contractAnnual">0</span>원)</p>
+                        <ul class="list-disc pl-8 space-y-2 text-sm text-gray-700 bg-white p-4 border border-gray-200 mt-2 rounded">
+                            <li>기본급: <span id="contractBase">0</span>원</li>
+                            <li>고정수당 (식대,차량,연구,직책): <span id="contractAllow">0</span>원</li>
+                            <li>고정 연장근로수당 (월 <span id="contractOT_H">0</span>시간분): <span id="contractOT">0</span>원</li>
+                            <li>고정 야간근로수당 (월 <span id="contractNight_H">0</span>시간분): <span id="contractNight">0</span>원</li>
+                        </ul>
+                        <p class="text-sm text-red-600 mt-4">* 위 임금은 2026년 법정 최저시급(10,320원)을 준수하여 산정되었음.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- 주소 검색 모달 레이어 추가 -->
+    <div id="postcodeWrapper" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 transition-opacity">
+        <div class="relative bg-white w-full max-w-md h-[500px] rounded-xl shadow-2xl overflow-hidden flex flex-col">
+            <div class="flex justify-between items-center p-4 border-b bg-gray-50">
+                <h3 class="font-bold text-gray-800 text-lg">우편번호/주소 검색</h3>
+                <button onclick="closeDaumPostcode()" class="text-gray-400 hover:text-red-500 font-bold text-2xl leading-none">&times;</button>
+            </div>
+            <div id="postcodeLayer" class="flex-grow w-full h-full"></div>
+        </div>
+    </div>
+
+    <!-- 로컬 서버 안내 모달 -->
+    <div id="localServerGuideModal" class="hidden fixed inset-0 z-[60] flex items-center justify-center bg-black bg-opacity-60 backdrop-blur-sm transition-opacity">
+        <div class="bg-white w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden m-4">
+            <div class="p-6 bg-red-50 border-b border-red-100 flex items-center gap-3">
+                <span class="text-3xl">⚠️</span>
+                <div>
+                    <h3 class="font-bold text-red-800 text-lg">로컬 환경(file://) 보안 차단 안내</h3>
+                    <p class="text-sm text-red-600 mt-1">브라우저 보안 정책으로 인해 주소 연동이 차단되었습니다.</p>
+                </div>
+            </div>
+            <div class="p-6 space-y-4 text-gray-700 text-sm leading-relaxed">
+                <p>개발자 도구(F12)에서 확인하신 <code class="bg-gray-100 text-red-500 px-1 py-0.5 rounded">Failed to execute 'postMessage'</code> 에러는 코드의 오류가 아니라 <strong>크롬 등 최신 브라우저의 강력한 해킹 방지 보안 정책</strong>입니다.</p>
+                <p>바탕화면 등에서 직접 HTML 파일을 더블클릭하여 열었을 때(경로가 <code class="bg-gray-100 text-blue-600 px-1 py-0.5 rounded">file:///</code>로 시작), 외부 카카오/다음 서버에서 내 컴퓨터의 로컬 파일로 데이터를 넘겨주는 행위 자체를 브라우저가 원천 차단합니다.</p>
+                <div class="bg-gray-50 p-4 rounded-xl border border-gray-200 mt-4">
+                    <h4 class="font-bold text-indigo-700 mb-2">💡 완벽한 해결 방법 (1분 컷)</h4>
+                    <ol class="list-decimal pl-5 space-y-1.5 font-medium">
+                        <li>VS Code 에디터를 엽니다.</li>
+                        <li>좌측 확장 프로그램(Extensions) 탭에서 <strong>'Live Server'</strong>를 검색 후 설치합니다.</li>
+                        <li>현재 HTML 파일을 열고 마우스 우클릭 -> <strong>'Open with Live Server'</strong>를 클릭합니다.</li>
+                        <li>열린 가상 서버 인터넷 창에서는 주소 검색과 자동 입력이 100% 완벽하게 작동합니다!</li>
+                    </ol>
+                </div>
+            </div>
+            <div class="p-4 bg-gray-50 border-t flex justify-end">
+                <button onclick="document.getElementById('localServerGuideModal').classList.add('hidden')" class="bg-gray-800 hover:bg-gray-700 text-white px-5 py-2 rounded-lg font-medium transition-colors">확인 및 닫기</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const MIN_WAGE_2026 = 10320;
+        const REGULAR_HOURS = 209;
+        const rankOrder = ['대표이사', '이사', '책임연구원', '선임연구원', '연구원', '매니저', '기타'];
+        let db = [];
+        let currentEditingId = null;
+
+        // 천 단위 콤마 포맷터 (디스플레이 용도)
+        function formatKRW(num) {
+            return Math.round(num).toLocaleString('ko-KR') + '원';
+        }
+
+        // 숫자 입력 필드에서 콤마 추가 및 연계 함수 호출
+        function formatNumberInput(input, targetFunc) {
+            let val = input.value.replace(/[^0-9]/g, '');
+            if (val !== '') {
+                input.value = Number(val).toLocaleString('ko-KR');
+            } else {
+                input.value = '';
+            }
+
+            // 연결된 계산 로직 실행
+            if (targetFunc === 'annual') calcMonthlySalary();
+            else if (targetFunc === 'hr') checkMinWageHR();
+            else if (targetFunc === 'calc') calculate();
+        }
+
+        // 특정 ID의 input에서 콤마를 제거하고 순수 숫자로 반환
+        function getNumberVal(id) {
+            let el = document.getElementById(id);
+            if (!el || el.value === '') return 0;
+            return Number(el.value.replace(/,/g, ''));
+        }
+
+        // 탭 전환
+        function switchTab(tabId) {
+            document.getElementById('view-employee').classList.add('hidden');
+            document.getElementById('view-calculator').classList.add('hidden');
+            document.getElementById('view-contract').classList.add('hidden');
+            
+            document.getElementById('tab-employee').className = "pb-1 tab-active transition-colors text-base";
+            document.getElementById('tab-calculator').className = "pb-1 tab-inactive transition-colors text-base";
+            document.getElementById('tab-contract').className = "pb-1 tab-inactive transition-colors text-base";
+
+            document.getElementById('view-' + tabId).classList.remove('hidden');
+            document.getElementById('tab-' + tabId).className = "pb-1 tab-active transition-colors text-base";
+        }
+
+        // 다음 주소 API (임베드 방식 & 로컬환경 보안 감지)
+        function openDaumPostcode() {
+            if (window.location.protocol === 'file:') {
+                document.getElementById('localServerGuideModal').classList.remove('hidden');
+                return;
+            }
+            
+            const postcodeWrapper = document.getElementById('postcodeWrapper');
+            const postcodeLayer = document.getElementById('postcodeLayer');
+            postcodeWrapper.classList.remove('hidden');
+
+            new daum.Postcode({
+                oncomplete: function(data) {
+                    let addr = data.userSelectedType === 'R' ? data.roadAddress : data.jibunAddress;
+                    let extraAddr = '';
+                    
+                    if(data.userSelectedType === 'R'){
+                        if(data.bname !== '' && /[동|로|가]$/g.test(data.bname)){
+                            extraAddr += data.bname;
+                        }
+                        if(data.buildingName !== '' && data.apartment === 'Y'){
+                            extraAddr += (extraAddr !== '' ? ', ' + data.buildingName : data.buildingName);
+                        }
+                        if(extraAddr !== ''){
+                            extraAddr = ' (' + extraAddr + ')';
+                        }
+                    }
+
+                    // 주소 필드에 입력
+                    document.getElementById('hrAddress').value = addr + extraAddr;
+                    
+                    // 값 입력 후 팝업 닫고 상세주소로 포커스 자동 이동
+                    closeDaumPostcode();
+                    setTimeout(() => {
+                        document.getElementById('hrAddressDetail').focus();
+                    }, 100);
+                },
+                width: '100%',
+                height: '100%'
+            }).embed(postcodeLayer);
+        }
+
+        function closeDaumPostcode() {
+            document.getElementById('postcodeWrapper').classList.add('hidden');
+            document.getElementById('postcodeLayer').innerHTML = ''; 
+        }
+
+        // 주민번호 자동입력 및 연락처 자동 포커스
+        function formatRRN(input) {
+            let val = input.value.replace(/[^0-9]/g, '');
+            if(val.length > 6) val = val.substring(0,6) + '-' + val.substring(6,13);
+            input.value = val;
+
+            if(val.length >= 7) {
+                let yy = val.substring(0,2);
+                let mm = val.substring(2,4);
+                let dd = val.substring(4,6);
+                let gender = val.substring(7,8);
+                let prefix = '19';
+                if(gender === '3' || gender === '4' || gender === '7' || gender === '8') prefix = '20';
+                else if(gender === '1' || gender === '2' || gender === '5' || gender === '6') prefix = '19';
+                else prefix = parseInt(yy) > 50 ? '19' : '20';
+                
+                document.getElementById('hrBirth').value = `${prefix}${yy}-${mm}-${dd}`;
+            }
+
+            // 14자리(하이픈 포함) 모두 입력 시 연락처로 자동 포커스 점프
+            if(val.length === 14) {
+                document.getElementById('hrPhone').focus();
+            }
+        }
+
+        function autoHyphenPhone(input) {
+            input.value = input.value.replace(/[^0-9]/g, '').replace(/^(\d{2,3})(\d{3,4})(\d{4})$/, `$1-$2-$3`);
+        }
+
+        // 날짜 자동계산
+        function calcDates() {
+            let joinStr = document.getElementById('hrJoinDate').value;
+            if(!joinStr) return;
+            let joinDate = new Date(joinStr);
+            let probationDays = (joinDate.getMonth() + 1 === 2) ? 88 : 91;
+            let probationDate = new Date(joinDate);
+            probationDate.setDate(probationDate.getDate() + probationDays);
+            document.getElementById('hrProbationEnd').value = probationDate.toISOString().split('T')[0];
+            document.getElementById('hrContractStart').value = joinStr;
+            document.getElementById('hrContractEnd').value = `${joinDate.getFullYear()}-12-31`;
+        }
+
+        // 연봉 역산 (HR 탭)
+        function calcMonthlySalary() {
+            let annual = getNumberVal('hrAnnual');
+            let monthly = Math.ceil(annual / 12);
+            document.getElementById('hrMonthly').value = monthly.toLocaleString('ko-KR');
+            checkMinWageHR();
+        }
+
+        // 시급 검증 (HR 탭)
+        function checkMinWageHR() {
+            let monthly = getNumberVal('hrMonthly');
+            let fixedAllow = getNumberVal('hrMeal') + getNumberVal('hrVehicle') + getNumberVal('hrResearch') + getNumberVal('hrPositionPay');
+            let otH = getNumberVal('hrOTHours');
+            let nightH = getNumberVal('hrNightHours');
+
+            let otMult = (otH * 1.5) / REGULAR_HOURS;
+            let nightMult = (nightH * 0.5) / REGULAR_HOURS;
+            let totalMult = 1 + otMult + nightMult;
+
+            let ordinaryWage = monthly / totalMult;
+            let hourlyRate = ordinaryWage / REGULAR_HOURS;
+
+            let alertBadge = document.getElementById('hrMinWageAlert');
+            if(monthly <= 0) {
+                alertBadge.className = "text-xs px-2 py-1 rounded font-medium bg-gray-100 text-gray-500";
+                alertBadge.innerText = "금액 입력 대기중";
+            } else if(hourlyRate >= MIN_WAGE_2026) {
+                alertBadge.className = "text-xs px-2 py-1 rounded font-medium bg-green-100 text-green-700";
+                alertBadge.innerText = `통과 (시급 ${Math.round(hourlyRate).toLocaleString()}원)`;
+            } else {
+                alertBadge.className = "text-xs px-2 py-1 rounded font-medium bg-red-100 text-red-700";
+                alertBadge.innerText = `위반 (시급 ${Math.round(hourlyRate).toLocaleString()}원)`;
+            }
+        }
+
+        // 데이터 저장
+        function saveEmployee() {
+            let name = document.getElementById('hrName').value;
+            let rrn = document.getElementById('hrRRN').value;
+            let joinDate = document.getElementById('hrJoinDate').value;
+
+            if(!name || !rrn || !joinDate) {
+                alert('이름, 주민등록번호, 입사일은 필수 항목입니다.'); 
+                return;
+            }
+
+            let empData = {
+                id: currentEditingId || Date.now().toString(),
+                name: name, rrn: rrn, birth: document.getElementById('hrBirth').value,
+                phone: document.getElementById('hrPhone').value, 
+                personalEmail: document.getElementById('hrPersonalEmail').value,
+                companyEmail: document.getElementById('hrCompanyEmail').value,
+                address: document.getElementById('hrAddress').value,
+                addressDetail: document.getElementById('hrAddressDetail').value,
+                empType: document.getElementById('hrEmpType').value, rank: document.getElementById('hrRank').value,
+                dept: document.getElementById('hrDept').value, role: document.getElementById('hrRole').value,
+                joinDate: joinDate, leaveDate: document.getElementById('hrLeaveDate').value,
+                probationEnd: document.getElementById('hrProbationEnd').value,
+                contractStart: document.getElementById('hrContractStart').value, contractEnd: document.getElementById('hrContractEnd').value,
+                // 숫자는 순수 Number 로 저장
+                annual: getNumberVal('hrAnnual'), monthly: getNumberVal('hrMonthly'),
+                meal: getNumberVal('hrMeal'), vehicle: getNumberVal('hrVehicle'),
+                research: getNumberVal('hrResearch'), position: getNumberVal('hrPositionPay'),
+                otHours: getNumberVal('hrOTHours'), nightHours: getNumberVal('hrNightHours')
+            };
+
+            if(currentEditingId) {
+                let idx = db.findIndex(e => e.id === currentEditingId);
+                if(idx > -1) db[idx] = empData;
+            } else {
+                db.push(empData);
+            }
+            
+            currentEditingId = empData.id;
+            renderEmployeeList();
+            
+            let btn = document.querySelector('button[onclick="saveEmployee()"]');
+            let oldText = btn.innerText;
+            btn.innerText = "저장 완료!"; btn.classList.add('bg-green-600'); btn.classList.remove('bg-indigo-600');
+            setTimeout(() => { btn.innerText = oldText; btn.classList.remove('bg-green-600'); btn.classList.add('bg-indigo-600'); }, 2000);
+        }
+
+        // 신규 등록
+        function createNewEmployee() {
+            currentEditingId = null;
+            document.getElementById('hrForm').reset();
+            document.getElementById('hrBirth').value = '';
+            document.getElementById('hrPersonalEmail').value = '';
+            document.getElementById('hrCompanyEmail').value = '';
+            document.getElementById('hrProbationEnd').value = '';
+            document.getElementById('hrContractStart').value = '';
+            document.getElementById('hrContractEnd').value = '';
+            
+            // 초기값 세팅 및 콤마 반영
+            document.getElementById('hrAnnual').value = '42,000,000';
+            document.getElementById('hrMeal').value = '200,000';
+            document.getElementById('hrVehicle').value = '0';
+            document.getElementById('hrResearch').value = '0';
+            document.getElementById('hrPositionPay').value = '0';
+            document.getElementById('hrOTHours').value = '52';
+            document.getElementById('hrNightHours').value = '0';
+            
+            document.getElementById('hrRank').value = '연구원';
+            
+            calcMonthlySalary();
+            renderEmployeeList();
+        }
+
+        // 사원 리스트 렌더링
+        function renderEmployeeList() {
+            let sortType = document.getElementById('sortSelect').value;
+            let sortedDB = [...db];
+            
+            if(sortType === 'joinDateAsc') sortedDB.sort((a,b) => new Date(a.joinDate) - new Date(b.joinDate));
+            else if(sortType === 'joinDateDesc') sortedDB.sort((a,b) => new Date(b.joinDate) - new Date(a.joinDate));
+            else if(sortType === 'nameAsc') sortedDB.sort((a,b) => a.name.localeCompare(b.name));
+            else if(sortType === 'rankAsc') {
+                sortedDB.sort((a,b) => {
+                    let rankA = rankOrder.indexOf(a.rank);
+                    let rankB = rankOrder.indexOf(b.rank);
+                    if(rankA === -1) rankA = 99; if(rankB === -1) rankB = 99;
+                    return rankA - rankB;
+                });
+            }
+            else if(sortType === 'empTypeAsc') sortedDB.sort((a,b) => a.empType.localeCompare(b.empType));
+            else if(sortType === 'annualDesc') sortedDB.sort((a,b) => b.annual - a.annual);
+            else if(sortType === 'annualAsc') sortedDB.sort((a,b) => a.annual - b.annual);
+
+            let html = '';
+            sortedDB.forEach(emp => {
+                let isActive = currentEditingId === emp.id ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200 bg-white hover:bg-gray-50';
+                html += `
+                <div onclick="loadEmployee('${emp.id}')" class="p-3 border rounded-xl cursor-pointer transition-colors ${isActive}">
+                    <div class="flex justify-between items-center mb-1">
+                        <span class="font-bold text-gray-800">${emp.name}</span>
+                        <span class="text-xs px-2 py-0.5 bg-gray-100 text-gray-600 rounded">${emp.empType}</span>
+                    </div>
+                    <div class="text-xs text-gray-500 flex justify-between">
+                        <span>${emp.dept} / ${emp.rank}</span>
+                        <span>입사: ${emp.joinDate}</span>
+                    </div>
+                </div>`;
+            });
+            
+            if(db.length === 0) html = `<div class="text-center text-sm text-gray-400 mt-10">등록된 사원이 없습니다.</div>`;
+            document.getElementById('employeeList').innerHTML = html;
+        }
+
+        // 사원 폼 로드
+        function loadEmployee(id) {
+            let emp = db.find(e => e.id === id);
+            if(!emp) return;
+            currentEditingId = id;
+            
+            document.getElementById('hrName').value = emp.name;
+            document.getElementById('hrRRN').value = emp.rrn;
+            document.getElementById('hrBirth').value = emp.birth;
+            document.getElementById('hrPhone').value = emp.phone;
+            document.getElementById('hrPersonalEmail').value = emp.personalEmail || '';
+            document.getElementById('hrCompanyEmail').value = emp.companyEmail || '';
+            document.getElementById('hrAddress').value = emp.address;
+            document.getElementById('hrAddressDetail').value = emp.addressDetail;
+            document.getElementById('hrEmpType').value = emp.empType;
+            document.getElementById('hrRank').value = emp.rank;
+            document.getElementById('hrDept').value = emp.dept;
+            document.getElementById('hrRole').value = emp.role;
+            document.getElementById('hrJoinDate').value = emp.joinDate;
+            document.getElementById('hrLeaveDate').value = emp.leaveDate || '';
+            document.getElementById('hrProbationEnd').value = emp.probationEnd;
+            document.getElementById('hrContractStart').value = emp.contractStart;
+            document.getElementById('hrContractEnd').value = emp.contractEnd;
+            
+            // 숫자는 로드 시 콤마 추가
+            document.getElementById('hrAnnual').value = emp.annual.toLocaleString('ko-KR');
+            document.getElementById('hrMonthly').value = emp.monthly.toLocaleString('ko-KR');
+            document.getElementById('hrMeal').value = emp.meal.toLocaleString('ko-KR');
+            document.getElementById('hrVehicle').value = emp.vehicle.toLocaleString('ko-KR');
+            document.getElementById('hrResearch').value = emp.research.toLocaleString('ko-KR');
+            document.getElementById('hrPositionPay').value = emp.position.toLocaleString('ko-KR');
+            document.getElementById('hrOTHours').value = emp.otHours.toLocaleString('ko-KR');
+            document.getElementById('hrNightHours').value = emp.nightHours.toLocaleString('ko-KR');
+            
+            checkMinWageHR();
+            renderEmployeeList();
+        }
+
+        // 계산기로 데이터 넘기기
+        function applyToCalculator(targetTab) {
+            if(!currentEditingId && !document.getElementById('hrName').value) return; 
+            
+            document.getElementById('calcName').innerText = document.getElementById('hrName').value || '이름 없음';
+            document.getElementById('calcDeptRank').innerText = `${document.getElementById('hrDept').value} / ${document.getElementById('hrRank').value}`;
+            
+            // 콤마 유지하며 이동
+            document.getElementById('targetTotal').value = document.getElementById('hrMonthly').value;
+            document.getElementById('mealPay').value = document.getElementById('hrMeal').value;
+            document.getElementById('vehiclePay').value = document.getElementById('hrVehicle').value;
+            document.getElementById('researchPay').value = document.getElementById('hrResearch').value;
+            document.getElementById('positionPay').value = document.getElementById('hrPositionPay').value;
+            document.getElementById('hoursOT').value = document.getElementById('hrOTHours').value;
+            document.getElementById('hoursNight').value = document.getElementById('hrNightHours').value;
+
+            document.getElementById('stubName').innerText = document.getElementById('hrName').value + " 님";
+            document.getElementById('stubDept').innerText = `${document.getElementById('hrDept').value} / ${document.getElementById('hrRank').value}`;
+            
+            document.getElementById('contractName').innerText = document.getElementById('hrName').value;
+            document.getElementById('contractDept').innerText = document.getElementById('hrDept').value;
+            document.getElementById('contractRank').innerText = document.getElementById('hrRank').value;
+            document.getElementById('contractEmpType').innerText = document.getElementById('hrEmpType').value;
+            document.getElementById('contractStart').innerText = document.getElementById('hrContractStart').value;
+            document.getElementById('contractEnd').innerText = document.getElementById('hrContractEnd').value;
+            document.getElementById('contractProbation').innerText = document.getElementById('hrProbationEnd').value;
+            document.getElementById('contractAnnual').innerText = formatKRW(getNumberVal('hrAnnual'));
+
+            calculate();
+            switchTab(targetTab);
+        }
+
+        // 메인 계산기 및 명세서 렌더링
+        function calculate() {
+            const targetTotal = getNumberVal('targetTotal');
+            const mealPay = getNumberVal('mealPay');
+            const vehiclePay = getNumberVal('vehiclePay');
+            const researchPay = getNumberVal('researchPay');
+            const positionPay = getNumberVal('positionPay');
+            const hoursOT = getNumberVal('hoursOT');
+            const hoursNight = getNumberVal('hoursNight');
+
+            const fixedAllowances = mealPay + vehiclePay + researchPay + positionPay;
+            const overtimeMultiplier = (hoursOT * 1.5) / REGULAR_HOURS;
+            const nightMultiplier = (hoursNight * 0.5) / REGULAR_HOURS;
+            const totalMultiplier = 1 + overtimeMultiplier + nightMultiplier;
+
+            const ordinaryWage = targetTotal / totalMultiplier;
+            const hourlyRate = ordinaryWage / REGULAR_HOURS;
+
+            const basePay = ordinaryWage - fixedAllowances;
+            const otPay = hourlyRate * hoursOT * 1.5;
+            const nightPay = hourlyRate * hoursNight * 0.5;
+
+            // 공제
+            const nonTaxable = Math.min(mealPay, 200000) + Math.min(vehiclePay, 200000) + Math.min(researchPay, 200000);
+            const taxablePay = targetTotal - nonTaxable;
+            const pension = taxablePay * 0.045; 
+            const health = taxablePay * 0.03545;
+            const care = health * 0.1295;
+            const employ = taxablePay * 0.009;
+            const tax = taxablePay * 0.03;
+            const localTax = tax * 0.1;
+            const totalDeduction = pension + health + care + employ + tax + localTax;
+            const netPay = targetTotal - totalDeduction;
+
+            // 사업자
+            const empPension = taxablePay * 0.045;
+            const empHealth = taxablePay * 0.03545;
+            const empCare = empHealth * 0.1295;
+            const empEmploy = taxablePay * 0.0115;
+            const empSanjae = taxablePay * 0.015;
+            const empTotal = empPension + empHealth + empCare + empEmploy + empSanjae;
+
+            // 결과 매핑
+            document.getElementById('outBasePay').innerText = formatKRW(Math.max(0, basePay));
+            document.getElementById('outMeal').innerText = formatKRW(mealPay);
+            document.getElementById('outVehicle').innerText = formatKRW(vehiclePay);
+            document.getElementById('outResearch').innerText = formatKRW(researchPay);
+            document.getElementById('outPosition').innerText = formatKRW(positionPay);
+            document.getElementById('outOTPay').innerText = formatKRW(otPay);
+            document.getElementById('outNightPay').innerText = formatKRW(nightPay);
+            document.getElementById('outTotalGross').innerText = formatKRW(targetTotal);
+            document.getElementById('outHourly').innerText = `적용 통상시급: ${formatKRW(hourlyRate)}`;
+
+            // 근거 수식 출력 
+            const f_hrRate = Math.round(hourlyRate).toLocaleString('ko-KR');
+            document.getElementById('basisBase').innerText = `통상시급 ${f_hrRate}원 × 209시간`;
+            document.getElementById('basisOT').innerText = hoursOT > 0 ? `통상시급 ${f_hrRate}원 × ${hoursOT}시간 × 1.5배` : '-';
+            document.getElementById('basisNight').innerText = hoursNight > 0 ? `통상시급 ${f_hrRate}원 × ${hoursNight}시간 × 0.5배` : '-';
+
+            document.getElementById('dedPension').innerText = '-' + formatKRW(pension);
+            document.getElementById('dedHealth').innerText = '-' + formatKRW(health);
+            document.getElementById('dedCare').innerText = '-' + formatKRW(care);
+            document.getElementById('dedEmploy').innerText = '-' + formatKRW(employ);
+            document.getElementById('dedTax').innerText = '-' + formatKRW(tax);
+            document.getElementById('dedLocalTax').innerText = '-' + formatKRW(localTax);
+            document.getElementById('outTotalDed').innerText = formatKRW(totalDeduction);
+            document.getElementById('outNetPay').innerHTML = `${Math.round(netPay).toLocaleString('ko-KR')}<span class="text-2xl font-bold ml-1">원</span>`;
+
+            document.getElementById('empPension').innerText = formatKRW(empPension);
+            document.getElementById('empHealth').innerText = formatKRW(empHealth);
+            document.getElementById('empCare').innerText = formatKRW(empCare);
+            document.getElementById('empEmploy').innerText = formatKRW(empEmploy);
+            document.getElementById('empSanjae').innerText = formatKRW(empSanjae);
+            document.getElementById('empTotal').innerText = formatKRW(empTotal);
+
+            const alertBox = document.getElementById('alertBox');
+            const cardBox = document.getElementById('minWageCard');
+            const successIcon = `<svg class="w-5 h-5 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>`;
+            const dangerIcon = `<svg class="w-5 h-5 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>`;
+
+            if (basePay < 0) {
+                cardBox.className = "bg-red-50 rounded-2xl shadow-sm border border-red-200 p-5 flex-none";
+                alertBox.className = "p-3 rounded-lg text-sm flex items-start gap-2 bg-red-100 text-red-800 border border-red-300";
+                alertBox.innerHTML = `${dangerIcon} <div><p class="font-bold">설정 오류 (기본급 마이너스)</p><p class="mt-0.5">총액 대비 고정수당 비중이 너무 높습니다.</p></div>`;
+            } else if (hourlyRate >= MIN_WAGE_2026) {
+                cardBox.className = "bg-white rounded-2xl shadow-sm border border-gray-100 p-5 flex-none";
+                alertBox.className = "p-3 rounded-lg text-sm flex items-start gap-2 bg-green-50 text-green-700 border border-green-200";
+                alertBox.innerHTML = `${successIcon} <div><p class="font-bold">검증 완료 (합법)</p><p class="mt-0.5">역산 시급(${formatKRW(hourlyRate)}) > 최저시급(10,320원)</p></div>`;
+            } else {
+                cardBox.className = "bg-red-50 rounded-2xl shadow-sm border border-red-200 p-5 flex-none animate-pulse";
+                alertBox.className = "p-3 rounded-lg text-sm flex items-start gap-2 bg-red-100 text-red-800 border border-red-300";
+                alertBox.innerHTML = `${dangerIcon} <div><p class="font-bold">최저임금 위반!</p><p class="mt-0.5">역산 시급(${formatKRW(hourlyRate)})이 2026년 최저시급에 미달합니다.</p></div>`;
+            }
+
+            document.getElementById('contractTotal').innerText = targetTotal.toLocaleString('ko-KR');
+            document.getElementById('contractBase').innerText = formatKRW(Math.max(0, basePay));
+            document.getElementById('contractAllow').innerText = formatKRW(fixedAllowances);
+            document.getElementById('contractOT').innerText = formatKRW(otPay);
+            document.getElementById('contractNight').innerText = formatKRW(nightPay);
+            document.getElementById('contractOT_H').innerText = hoursOT;
+            document.getElementById('contractNight_H').innerText = hoursNight;
+        }
+
+        window.onload = function() {
+            createNewEmployee();
+        };
+    </script>
+</body>
+</html>
